@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Тривиадор">
+  <meta name="description" content="Онлайн-Тривиадор: захватывай территории России, отвечая на вопросы. Играй с друзьями с телефона или компьютера.">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;700;800;900&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <title>Лобби — Неон Тривиадор</title>
+</head>
+<body>
+  <main class="page wide">
+    <header class="topbar">
+      <a class="brand" href="/"><span class="dot"></span>ТРИВИАДОР</a>
+      <span class="chip grad" id="countChip">0 / 4</span>
+    </header>
+
+    <div class="split">
+      <div class="stack">
+        <section class="glass glow stack enter" id="inviteCard">
+          <div class="center">
+            <span class="muted">Код комнаты</span>
+            <div class="room-code" id="code">----</div>
+          </div>
+          <div class="row">
+            <button class="btn block teal" id="btnShare">📨 Пригласить</button>
+            <button class="btn ghost" id="btnCopy" style="flex:none" aria-label="Скопировать ссылку">🔗</button>
+          </div>
+          <p class="muted center" id="link" style="margin:0;font-size:14px;overflow-wrap:anywhere"></p>
+        </section>
+
+        <section class="glass stack enter enter-2 warn-card hidden" id="warnCard">
+          <h3>⚠️ Игроков больше, чем мест</h3>
+          <p class="muted" id="warnText" style="margin:0"></p>
+          <div class="stack" style="gap:8px" id="warnBtns">
+            <button class="btn block" data-fix="teams">👥 Играть командами по 2–3</button>
+            <button class="btn block teal" data-fix="coop">🤝 Все вместе против ИИ</button>
+            <button class="btn block ghost" data-fix="bigger">🗺 Взять карту побольше</button>
+            <button class="btn block ghost" data-fix="spectate">👀 Лишние — в зрители</button>
+          </div>
+          <p class="muted hidden" id="warnWait" style="margin:0">Хост выбирает, как поступить. Можешь сам перейти в зрители кнопкой «👀 Смотреть».</p>
+        </section>
+
+        <section class="glass stack enter enter-2">
+          <div class="row" style="justify-content:space-between">
+            <h3 id="playersTitle">Армии на карте</h3>
+            <span class="muted" id="readyInfo"></span>
+          </div>
+          <div class="players" id="players"></div>
+          <div class="teams-grid hidden" id="teamsGrid"></div>
+          <button class="btn ghost small block hidden" id="btnShuffle">🔀 Перемешать команды</button>
+          <button class="btn ghost small block hidden" id="btnBot">🤖 Добавить бота</button>
+          <p class="muted" style="margin:0;font-size:14px" id="playersHint">До 4 игроков, лучше всего — втроём, как в Тривиадоре. Остальные смотрят игру.</p>
+        </section>
+
+        <section class="glass stack enter enter-3 hidden" id="specCard">
+          <h3>Зрители</h3>
+          <div class="players" id="specs"></div>
+        </section>
+      </div>
+
+      <div class="stack">
+        <section class="glass stack enter enter-3" id="modeCard">
+          <div class="row" style="justify-content:space-between">
+            <h3>Режим</h3>
+            <span class="chip" id="hostOnly">меняет хост</span>
+          </div>
+          <div class="modes">
+            <button class="mode" data-mode="versus" type="button"><span class="mi">⚔️</span><b>Каждый сам за себя</b><small id="versusHint">армий — сколько вмещает карта</small></button>
+            <button class="mode" data-mode="teams" type="button"><span class="mi">👥</span><b>Команды</b><small>команды по 2–3 человека друг против друга</small></button>
+            <button class="mode" data-mode="coop" type="button" style="grid-column:1/-1"><span class="mi">🤝</span><b>Все против ИИ</b><small>одна команда против общего врага</small></button>
+          </div>
+          <div class="stack hidden" id="coopOpts" style="gap:10px">
+            <span class="lbl" style="font-weight:700" id="diffWrapLbl"></span>
+            <span class="lbl" style="font-weight:700">Как отвечает команда</span>
+            <div class="row wrap" id="ansChips">
+              <button class="chip" data-ans="individual">🙋 Каждый за себя</button>
+              <button class="chip" data-ans="vote">🗳 Голосование</button>
+            </div>
+            <p class="muted" id="ansHint" style="margin:0;font-size:14px"></p>
+            <div class="setting" id="diffRow">
+              <span class="lbl">Сила ИИ</span>
+              <div class="row" id="diffChips"></div>
+            </div>
+          </div>
+        </section>
+
+        <section class="glass stack enter enter-3" id="mapCard">
+          <div class="row" style="justify-content:space-between">
+            <h3>Карта</h3>
+            <span class="muted" id="mapInfo"></span>
+          </div>
+          <div class="row wrap" id="mapChips"></div>
+          <div id="mapPreview"></div>
+        </section>
+
+        <section class="glass stack enter enter-3" id="settingsCard">
+          <div class="row" style="justify-content:space-between">
+            <h3>Правила</h3>
+          </div>
+          <div class="setting">
+            <span class="lbl">Раунды битв<small>каждый атакует раз за раунд</small></span>
+            <div class="row">
+              <button class="btn ghost small" data-step="rounds" data-d="-1" aria-label="Меньше раундов">−</button>
+              <b id="vRounds" style="min-width:28px;text-align:center;font-size:20px">4</b>
+              <button class="btn ghost small" data-step="rounds" data-d="1" aria-label="Больше раундов">+</button>
+            </div>
+          </div>
+          <div class="setting">
+            <span class="lbl">Время на дуэль</span>
+            <div class="row" id="timeChips">
+              <button class="chip" data-time="10">10 с</button>
+              <button class="chip" data-time="12">12 с</button>
+              <button class="chip" data-time="15">15 с</button>
+            </div>
+          </div>
+          <div class="stack" style="gap:10px">
+            <div class="row" style="justify-content:space-between">
+              <span class="lbl" style="font-weight:700">Темы дуэлей</span>
+              <button class="chip" id="catAll">Все</button>
+            </div>
+            <div class="row wrap" id="cats"></div>
+          </div>
+        </section>
+
+        <section class="glass stack enter enter-3">
+          <h3>Как играть</h3>
+          <div class="row" style="align-items:flex-start"><span class="chip">🏰</span><span>Ставишь замок: 1000 очков и 3 башни.</span></div>
+          <div class="row" style="align-items:flex-start"><span class="chip">🎯</span><span>Захват: вопрос на число. Ближе всех — 2 земли, второй — 1.</span></div>
+          <div class="row" style="align-items:flex-start"><span class="chip">⚔️</span><span>Битвы: нападай на соседей. Ответил верно, а враг ошибся — земля твоя. Оба верно — решает вопрос на число.</span></div>
+          <div class="row" style="align-items:flex-start"><span class="chip">👑</span><span>Разрушь 3 башни замка — соперник выбывает и отдаёт все земли. Побеждает тот, у кого больше очков.</span></div>
+          <div class="row hidden" id="coopRule" style="align-items:flex-start"><span class="chip">🤝</span><span>Команда ходит одной армией. Территорию выбирает капитан хода (по очереди), а на вопросы отвечают все.</span></div>
+        </section>
+
+        <section class="stack enter enter-4">
+          <button class="btn block gold" id="btnStart" style="min-height:64px;font-size:19px">⚔️ В бой!</button>
+          <p class="muted center hidden" id="waitHost" style="margin:0">Ждём, когда хост начнёт битву…</p>
+          <div class="row">
+            <button class="btn ghost small block" id="btnChar">🎭 Персонаж</button>
+            <button class="btn ghost small block" id="btnSeat">👀 Смотреть</button>
+            <button class="btn ghost small block" id="btnLeave">🚪 Выйти</button>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/sfx.js"></script>
+  <script src="/socket-client.js"></script>
+  <script src="/admin.js"></script>
+  <script src="/map.js"></script>
+  <script>
+    (function () {
+      const { $, $$, esc, orb, toast } = App;
+      let st = null;
+      let isHost = false;
+      let previewMap = null;
+      const ANS_HINT = {
+        individual: 'Каждый выбирает свой ответ. Если хоть кто-то ответил верно — команде засчитан правильный ответ, а за каждый верный ответ команда получает +50 очков. В вопросах на число берётся лучший ответ.',
+        vote: 'Все голосуют, засчитывается вариант большинства. Если голоса разделились поровну — выбирается случайный из лидирующих. Голоса команды видны в реальном времени. В вопросах на число берётся медиана.',
+      };
+
+      function renderPreview(id) {
+        if (previewMap === id) return;
+        previewMap = id;
+        MapView.create($('#mapPreview'), { mapId: id, compact: true, tilt: 16 });
+      }
+
+      function setSettings(patch) {
+        if (!isHost) return;
+        App.emit('room:settings', patch).then((r) => !r.ok && r.error && toast(r.error, 'err'));
+      }
+
+      function card(p, state) {
+        const crown = p.isHost ? '<span class="crown">👑</span>' : '';
+        const bot = p.isBot ? '<span class="botb">🤖</span>' : '';
+        const ring = p.color != null && state.settings.mode !== 'coop' ? `pc${p.color}` : '';
+        const av = p.avatar ? orb(p.avatar, p.connected ? '' : 'offline') : `<div class="orb" style="--c1:#334155;--c2:#0f172a"><span class="emo">⏳</span></div>`;
+        const kick = isHost && p.isBot ? `<button class="btn ghost small kick" data-kick="${p.id}">убрать</button>` : '';
+        return `<div class="player ${p.id === state.me.id ? 'me' : ''}">
+          <div class="orb-wrap ${ring}"><span class="cring" style="display:inline-grid">${av}</span>${crown}${bot}</div>
+          <span class="nick">${esc(p.nick)}</span>${kick}
+        </div>`;
+      }
+
+      function render(state, prev) {
+        st = state;
+        isHost = state.me.isHost;
+        const act = state.players.filter((p) => !p.spectator);
+        const specs = state.players.filter((p) => p.spectator);
+        $('#code').textContent = state.id;
+        $('#link').textContent = App.inviteLink(state.id).replace(/^https?:\/\//, '');
+        $('#countChip').textContent = `${act.length} / ${state.maxPlayers}`;
+
+        if (prev && prev.players) {
+          const before = new Set(prev.players.map((p) => p.id));
+          const after = new Set(state.players.map((p) => p.id));
+          if (state.players.some((p) => !before.has(p.id))) Sfx.play('join');
+          else if (prev.players.some((p) => !after.has(p.id))) Sfx.play('leave');
+          if (!prev.me.isHost && isHost) toast('Теперь ты хост 👑', 'ok');
+        }
+
+        $('#players').innerHTML = act.map((p) => card(p, state)).join('') ||
+          '<p class="muted">Пока никого</p>';
+        $('#specCard').classList.toggle('hidden', !specs.length);
+        $('#specs').innerHTML = specs.map((p) => card(p, state)).join('');
+        const noAvatar = act.filter((p) => !p.avatar && p.connected).length;
+        $('#readyInfo').textContent = noAvatar ? `выбирают персонажа: ${noAvatar}` : act.length >= 2 ? 'все готовы' : 'нужно ещё';
+
+        const mode = state.settings.mode;
+        const coop = mode === 'coop';
+        const teamsMode = mode === 'teams';
+        const over = mode === 'versus' && act.length > state.mapMax;
+        $('#btnBot').classList.toggle('hidden', mode !== 'versus' || !isHost || act.length >= state.mapMax);
+        $('#playersTitle').textContent = coop ? 'Команда' : teamsMode ? `Команды (${state.teamsCount})` : 'Армии на карте';
+        $('#playersHint').textContent = coop
+          ? 'Все в одной команде. Ваш общий враг — ИИ «Оракул».'
+          : teamsMode
+            ? 'Нажми «Сюда», чтобы перейти в другую команду. Каждая команда — одна армия на карте.'
+            : `На этой карте до ${state.mapMax} армий. Не хватает людей — добавь ботов.`;
+        $('#versusHint').textContent = `на этой карте до ${state.mapMax}, можно с ботами`;
+        $$('.mode').forEach((m) => m.classList.toggle('on', m.dataset.mode === mode));
+        $('#coopOpts').classList.toggle('hidden', mode === 'versus');
+        $('#diffRow').classList.toggle('hidden', !coop);
+        $('#coopRule').classList.toggle('hidden', mode === 'versus');
+        // команды
+        $('#players').classList.toggle('hidden', teamsMode);
+        $('#teamsGrid').classList.toggle('hidden', !teamsMode);
+        $('#btnShuffle').classList.toggle('hidden', !teamsMode || !isHost);
+        if (teamsMode) {
+          const boxes = [];
+          for (let i = 0; i < state.teamsCount; i++) {
+            const mates = act.filter((p) => p.teamIdx === i);
+            const mine = act.find((p) => p.id === state.me.id && p.teamIdx === i);
+            boxes.push(`<div class="team-box pc${i}"><h4>${esc(state.teamNames[i] || 'Команда ' + (i + 1))}</h4>
+              <div class="mates">${mates.map((p) => `<span class="mate">${orb(p.avatar || 'none', 'xs')}<span>${esc(p.nick)}${p.isHost ? ' 👑' : ''}</span></span>`).join('') || '<span class="muted" style="font-size:13px">пусто</span>'}</div>
+              ${!mine && !state.me.spectator ? `<button class="btn ghost small" data-team="${i}">Сюда</button>` : ''}</div>`);
+          }
+          $('#teamsGrid').innerHTML = boxes.join('');
+        }
+        // предупреждение о вместимости карты
+        $('#warnCard').classList.toggle('hidden', !over);
+        if (over) {
+          const bigger = state.maps.find((m) => m.maxPlayers >= act.length);
+          $('#warnText').textContent = `На карте «${(state.maps.find((m) => m.id === state.settings.map) || {}).name}» помещается ${state.mapMax}, а вас ${act.length}. Как поступим?`;
+          $('#warnBtns').classList.toggle('hidden', !isHost);
+          $('#warnWait').classList.toggle('hidden', isHost);
+          $('[data-fix="bigger"]').classList.toggle('hidden', !bigger);
+          if (bigger) $('[data-fix="bigger"]').textContent = `🗺 Взять карту побольше: ${bigger.flag} ${bigger.name}`;
+        }
+        $$('#ansChips .chip').forEach((c) => c.classList.toggle('on', c.dataset.ans === state.settings.answerMode));
+        $('#ansHint').textContent = ANS_HINT[state.settings.answerMode];
+        $('#diffChips').innerHTML = Object.entries(state.aiLevels)
+          .map(([k, n]) => `<button class="chip ${state.settings.difficulty === k ? 'on' : ''}" data-diff="${k}">${n}</button>`)
+          .join('');
+        $('#mapChips').innerHTML = state.maps
+          .map((m) => `<button class="chip ${state.settings.map === m.id ? 'on' : ''}" data-map="${m.id}">${m.flag} ${esc(m.name)} <span class="muted" style="font-size:12px">👥${m.maxPlayers}</span></button>`)
+          .join('');
+        const cm = state.maps.find((m) => m.id === state.settings.map);
+        $('#mapInfo').textContent = cm ? `${cm.territories} территорий · до ${cm.maxPlayers} армий` : '';
+        renderPreview(state.settings.map);
+        $$('#modeCard button, #mapCard button').forEach((b) => (b.disabled = !isHost));
+
+        const s = state.settings;
+        $('#vRounds').textContent = s.rounds;
+        $$('#timeChips .chip').forEach((c) => c.classList.toggle('on', +c.dataset.time === s.time));
+        const all = state.allCategories;
+        $('#catAll').classList.toggle('on', s.categories.length === all.length);
+        $('#cats').innerHTML = all
+          .map((c) => `<button class="chip ${s.categories.includes(c) ? 'on' : ''}" data-cat="${esc(c)}">${esc(c)}</button>`)
+          .join('');
+        $$('#settingsCard button').forEach((b) => (b.disabled = !isHost));
+        $('#hostOnly').textContent = isHost ? 'ты хост 👑' : 'меняет хост';
+
+        const seat = $('#btnSeat');
+        seat.textContent = state.me.spectator ? '🎮 Играть' : '👀 Смотреть';
+        seat.disabled = state.me.spectator && act.length >= state.maxPlayers;
+
+        $('#btnStart').classList.toggle('hidden', !isHost);
+        $('#waitHost').classList.toggle('hidden', isHost);
+        const ready = act.length >= (coop ? 1 : 2) && !noAvatar && !over;
+        $('#btnStart').disabled = !ready;
+        $('#btnStart').textContent = noAvatar
+          ? '⏳ Ждём выбора персонажей'
+          : over
+            ? '⚠️ Слишком много армий для карты'
+          : coop
+            ? `🤝 В бой против ИИ · ${act.length} чел.`
+            : teamsMode
+              ? `👥 В бой! · ${state.teamsCount} команды`
+            : act.length < 2
+              ? '➕ Нужен ещё игрок или бот'
+              : `⚔️ В бой! · ${act.length} армии`;
+      }
+
+      document.addEventListener('click', (e) => {
+        const step = e.target.closest('[data-step]');
+        if (step && st && isHost) {
+          const v = Math.max(2, Math.min(8, st.settings.rounds + +step.dataset.d));
+          return setSettings({ rounds: v });
+        }
+        const t = e.target.closest('[data-time]');
+        if (t && isHost) return setSettings({ time: +t.dataset.time });
+        const c = e.target.closest('[data-cat]');
+        if (c && st && isHost) {
+          const cat = c.dataset.cat;
+          let cats = st.settings.categories.slice();
+          if (cats.length === st.allCategories.length) cats = [cat];
+          else if (cats.includes(cat)) cats = cats.filter((x) => x !== cat);
+          else cats.push(cat);
+          if (!cats.length) cats = st.allCategories.slice();
+          return setSettings({ categories: cats });
+        }
+        const md = e.target.closest('[data-mode]');
+        if (md && isHost) return setSettings({ mode: md.dataset.mode });
+        const an = e.target.closest('[data-ans]');
+        if (an && isHost) return setSettings({ answerMode: an.dataset.ans });
+        const df = e.target.closest('[data-diff]');
+        if (df && isHost) return setSettings({ difficulty: df.dataset.diff });
+        const mp = e.target.closest('[data-map]');
+        if (mp && isHost) {
+          Sfx.play('whoosh');
+          return setSettings({ map: mp.dataset.map });
+        }
+        const tb = e.target.closest('[data-team]');
+        if (tb) return App.emit('player:team', { idx: +tb.dataset.team });
+        const fx = e.target.closest('[data-fix]');
+        if (fx && st && isHost) {
+          const f = fx.dataset.fix;
+          if (f === 'teams' || f === 'coop') return setSettings({ mode: f });
+          if (f === 'spectate') return App.emit('room:spectate-extra', {});
+          if (f === 'bigger') {
+            const n = st.players.filter((p) => !p.spectator).length;
+            const bigger = st.maps.find((m) => m.maxPlayers >= n);
+            if (bigger) return setSettings({ map: bigger.id });
+          }
+          return;
+        }
+        const k = e.target.closest('[data-kick]');
+        if (k) App.emit('room:bot-remove', { id: k.dataset.kick });
+      });
+      $('#catAll').addEventListener('click', () => st && setSettings({ categories: st.allCategories.slice() }));
+      $('#btnShuffle').addEventListener('click', () => App.emit('room:teams-shuffle', {}));
+      $('#btnBot').addEventListener('click', async () => {
+        const r = await App.emit('room:bot-add', {});
+        if (!r.ok && r.error) toast(r.error, 'err');
+      });
+      $('#btnSeat').addEventListener('click', async () => {
+        if (!st) return;
+        if (st.me.spectator && !st.me.avatar) return App.go(`/character-select?room=${App.roomId}`);
+        const r = await App.emit('player:seat', { spectate: !st.me.spectator });
+        if (!r.ok && r.error) toast(r.error, 'err');
+      });
+      $('#btnShare').addEventListener('click', () => App.share(st && st.id));
+      $('#btnCopy').addEventListener('click', () => App.copy(App.inviteLink(st && st.id)));
+      $('#btnChar').addEventListener('click', () => App.go(`/character-select?room=${App.roomId}`));
+      $('#btnLeave').addEventListener('click', () => {
+        if (confirm('Выйти из комнаты?')) App.leaveRoom();
+      });
+      $('#btnStart').addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        const r = await App.emit('game:start', {});
+        if (!r.ok) {
+          b.disabled = false;
+          toast(r.error || 'Не удалось начать', 'err');
+        }
+      });
+
+      App.tilt($('#inviteCard'), 6);
+      App.init({ page: 'lobby', onState: render });
+    })();
+  </script>
+</body>
+</html>

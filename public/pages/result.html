@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Тривиадор">
+  <meta name="description" content="Онлайн-Тривиадор: захватывай территории России, отвечая на вопросы. Играй с друзьями с телефона или компьютера.">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;700;800;900&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <title>Итоги — Неон Тривиадор</title>
+</head>
+<body>
+  <canvas class="fx" id="fx" aria-hidden="true"></canvas>
+  <main class="page">
+    <header class="topbar">
+      <a class="brand" href="/"><span class="dot"></span>ТРИВИАДОР</a>
+      <span class="chip grad">Финал</span>
+    </header>
+
+    <section class="center stack enter" style="gap:6px">
+      <span class="muted">Победитель</span>
+      <div class="winner-title" id="winner">…</div>
+      <p class="muted" style="margin:0" id="winnerSub"></p>
+    </section>
+
+    <section class="podium" id="podium"></section>
+
+    <section class="enter enter-3"><div id="map"></div></section>
+
+    <section class="glass stack enter enter-3">
+      <h3 id="boardTitle">Итоговая таблица</h3>
+      <div class="board" id="board"></div>
+    </section>
+
+    <section class="stack enter enter-4">
+      <div class="stack" id="hostBtns">
+        <button class="btn block gold" id="btnAgain">🔁 Реванш</button>
+        <button class="btn block ghost" id="btnLobby">🏠 Вернуться в лобби</button>
+      </div>
+      <p class="muted center hidden" id="waitHost" style="margin:0">Хост может начать реванш — ты попадёшь в него автоматически.</p>
+      <button class="btn ghost small block" id="btnExit">Выйти на главную</button>
+    </section>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/sfx.js"></script>
+  <script src="/socket-client.js"></script>
+  <script src="/admin.js"></script>
+  <script src="/map.js"></script>
+  <script>
+    (function () {
+      const { $, esc, orb } = App;
+      let st = null;
+      let built = false;
+
+      function buildCoop() {
+        const g = st.game;
+        const team = st.players.find((p) => p.id === 'team');
+        const ai = st.players.find((p) => p.id === 'ai');
+        const won = g.winner === 'team';
+        const draw = g.winner === 'draw';
+        $('#winner').textContent = draw ? 'Ничья!' : won ? 'Победа команды! 🎉' : 'ИИ «Оракул» победил';
+        $('#winnerSub').textContent = `Команда ${team.score.toLocaleString('ru-RU')} : ${ai.score.toLocaleString('ru-RU')} ИИ${ai.eliminated ? ' · замок ИИ разрушен!' : team.eliminated ? ' · замок команды пал' : ''}`;
+        $('#podium').innerHTML = `<div class="duelists" style="gap:22px;align-items:flex-end">
+            <div class="stack center" style="gap:6px;align-items:center"><span class="orb-wrap pc${team.color}"><span class="cring" style="display:inline-grid">${orb('team', won ? 'lg' : '')}</span>${won ? '<span class="crown" style="font-size:28px;top:-26px">👑</span>' : ''}</span><b>Команда</b><span class="chip">${team.score.toLocaleString('ru-RU')}</span></div>
+            <span class="vs">VS</span>
+            <div class="stack center" style="gap:6px;align-items:center"><span class="orb-wrap pc${ai.color}"><span class="cring" style="display:inline-grid">${orb('boss', !won && !draw ? 'lg' : '')}</span>${!won && !draw ? '<span class="crown" style="font-size:28px;top:-26px">👑</span>' : ''}</span><b>ИИ «Оракул»</b><span class="chip">${ai.score.toLocaleString('ru-RU')}</span></div>
+          </div>`;
+        $('#podium').style.minHeight = '0';
+        const mates = (g.team || []).map((id) => st.players.find((p) => p.id === id)).filter(Boolean).sort((a, b) => b.correct - a.correct);
+        $('#boardTitle').textContent = 'Самые полезные в команде';
+        $('#board').innerHTML = mates
+          .map(
+            (p, i) => `<div class="lrow r${i + 1} ${p.id === st.me.id ? 'me' : ''} enter" style="animation-delay:${0.6 + i * 0.06}s">
+              <span class="pos">${i + 1}</span>${orb(p.avatar, 'sm')}
+              <span class="name">${esc(p.nick)}<span class="sub">верных ответов</span></span>
+              <span class="pts">${p.correct}</span></div>`
+          )
+          .join('');
+        setTimeout(() => {
+          Sfx.play(won ? 'win' : 'wrong');
+          Sfx.vibrate(won ? [60, 60, 60, 60, 200] : 120);
+        }, 700);
+        if (won || draw) startFx();
+      }
+
+      function build() {
+        if (st.game && st.game.mode === 'coop') return buildCoop();
+        const players = st.game.order.map((id) => st.players.find((p) => p.id === id)).filter(Boolean).sort((a, b) => a.rank - b.rank || b.score - a.score);
+        const top = players[0];
+        const winners = players.filter((p) => p.rank === 1);
+        $('#winner').textContent = winners.length > 1 ? winners.map((p) => p.nick).join(' и ') : top ? top.nick : '—';
+        $('#winnerSub').textContent = top ? `${top.score.toLocaleString('ru-RU')} очков · земель: ${top.lands}` : '';
+
+        const order = [players[1], players[0], players[2]];
+        const cls = ['p2', 'p1', 'p3'];
+        $('#podium').innerHTML = order
+          .map((p, i) => {
+            if (!p) return `<div class="step ${cls[i]}" style="visibility:hidden"><div class="block"><div class="front"></div></div></div>`;
+            const crown = cls[i] === 'p1' ? '<span class="crown" style="font-size:28px;top:-26px">👑</span>' : '';
+            return `<div class="step ${cls[i]}">
+              <div class="who"><div class="orb-wrap">${orb(p.avatar, cls[i] === 'p1' ? 'lg' : '')}${crown}</div>
+              <span class="nick">${esc(p.nick)}</span><span class="chip" style="min-height:28px;font-size:13px">${p.score.toLocaleString('ru-RU')}</span></div>
+              <div class="block"><div class="top"></div><div class="front">${p.rank}</div></div>
+            </div>`;
+          })
+          .join('');
+
+        $('#board').innerHTML = players
+          .map(
+            (p, i) => `<div class="lrow r${p.rank} ${p.id === st.me.id ? 'me' : ''} pc${p.color} enter" style="animation-delay:${1.2 + i * 0.06}s">
+              <span class="pos">${p.rank}</span>${orb(p.avatar, 'sm')}
+              <span class="name">${esc(p.nick)}<span class="sub">${p.eliminated ? 'выбыл · ' : ''}земель: ${p.lands} · верных: ${p.correct}</span></span>
+              <span class="pts">${p.score.toLocaleString('ru-RU')}</span>
+            </div>`
+          )
+          .join('');
+
+        const me = players.find((p) => p.id === st.me.id);
+        setTimeout(() => {
+          Sfx.play('win');
+          Sfx.vibrate(me && me.rank === 1 ? [60, 60, 60, 60, 200] : 40);
+        }, 900);
+        startFx();
+      }
+
+      let mv = null;
+      let mapMade = false;
+
+      function render(state) {
+        st = state;
+        if (!mapMade && state.game) {
+          mapMade = true;
+          MapView.create($('#map'), { compact: true, tilt: 18, mapId: state.game.map }).then((v) => {
+            mv = v;
+            if (st && st.game) mv.update(st.game, st.players, st.me.id);
+          });
+        }
+        if (mv && state.game) mv.update(state.game, state.players, state.me.id);
+        $('#hostBtns').classList.toggle('hidden', !state.me.isHost);
+        $('#waitHost').classList.toggle('hidden', state.me.isHost);
+        if (!built) {
+          built = true;
+          build();
+        }
+      }
+
+      // ---------- Конфетти + фейерверк (2.5D: бумажки вращаются в 3D) ----------
+      function startFx() {
+        const cv = $('#fx');
+        const ctx = cv.getContext('2d');
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        let W, H;
+        const resize = () => {
+          W = cv.width = innerWidth * dpr;
+          H = cv.height = innerHeight * dpr;
+        };
+        resize();
+        addEventListener('resize', resize);
+        const colors = ['#8b5cf6', '#3b82f6', '#2dd4bf', '#f472b6', '#fbbf24', '#22e584', '#ffffff'];
+        const parts = [];
+        const rnd = (a, b) => a + Math.random() * (b - a);
+
+        function confetti(n) {
+          for (let i = 0; i < n; i++) {
+            parts.push({
+              kind: 'c',
+              x: rnd(0, W),
+              y: rnd(-H * 0.5, -10),
+              vx: rnd(-1, 1) * dpr,
+              vy: rnd(2, 5) * dpr,
+              w: rnd(6, 12) * dpr,
+              h: rnd(10, 18) * dpr,
+              rot: rnd(0, Math.PI * 2),
+              vr: rnd(-0.15, 0.15),
+              flip: rnd(0, Math.PI * 2),
+              vf: rnd(0.08, 0.2),
+              color: colors[(Math.random() * colors.length) | 0],
+              life: 1,
+            });
+          }
+        }
+
+        function firework() {
+          const x = rnd(W * 0.15, W * 0.85);
+          const y = rnd(H * 0.12, H * 0.45);
+          const color = colors[(Math.random() * 6) | 0];
+          const n = 60;
+          for (let i = 0; i < n; i++) {
+            const a = (i / n) * Math.PI * 2;
+            const s = rnd(2, 6) * dpr;
+            parts.push({ kind: 'f', x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, color, life: 1, decay: rnd(0.012, 0.02) });
+          }
+          Sfx.play('pop');
+        }
+
+        confetti(Math.min(220, Math.round(innerWidth / 3)));
+        let fwCount = 0;
+        const fwTimer = setInterval(() => {
+          firework();
+          if (++fwCount > 9) clearInterval(fwTimer);
+        }, 650);
+        setTimeout(() => confetti(80), 2500);
+
+        function frame() {
+          ctx.clearRect(0, 0, W, H);
+          for (let i = parts.length - 1; i >= 0; i--) {
+            const p = parts[i];
+            if (p.kind === 'c') {
+              p.x += p.vx + Math.sin(p.flip) * 0.6 * dpr;
+              p.y += p.vy;
+              p.rot += p.vr;
+              p.flip += p.vf;
+              const sy = Math.cos(p.flip); // имитация переворота в 3D
+              ctx.save();
+              ctx.translate(p.x, p.y);
+              ctx.rotate(p.rot);
+              ctx.scale(1, sy);
+              ctx.fillStyle = p.color;
+              ctx.globalAlpha = 0.9;
+              ctx.fillRect(-p.w / 2, -p.h / 2, p.w, p.h);
+              ctx.restore();
+              if (p.y > H + 30) parts.splice(i, 1);
+            } else {
+              p.x += p.vx;
+              p.y += p.vy;
+              p.vx *= 0.97;
+              p.vy = p.vy * 0.97 + 0.06 * dpr;
+              p.life -= p.decay;
+              ctx.globalAlpha = Math.max(0, p.life);
+              ctx.fillStyle = p.color;
+              ctx.shadowColor = p.color;
+              ctx.shadowBlur = 12;
+              ctx.beginPath();
+              ctx.arc(p.x, p.y, 2.4 * dpr, 0, Math.PI * 2);
+              ctx.fill();
+              ctx.shadowBlur = 0;
+              if (p.life <= 0) parts.splice(i, 1);
+            }
+          }
+          ctx.globalAlpha = 1;
+          if (parts.length || fwCount <= 9) requestAnimationFrame(frame);
+          else ctx.clearRect(0, 0, W, H);
+        }
+        requestAnimationFrame(frame);
+      }
+
+      $('#btnAgain').addEventListener('click', async (e) => {
+        e.currentTarget.disabled = true;
+        const r = await App.emit('game:restart', {});
+        if (!r.ok) {
+          e.currentTarget.disabled = false;
+          App.toast(r.error || 'Не получилось', 'err');
+        }
+      });
+      $('#btnLobby').addEventListener('click', () => App.emit('game:restart', { toLobby: true }));
+      $('#btnExit').addEventListener('click', () => App.leaveRoom());
+
+      App.init({ page: 'result', onState: render });
+    })();
+  </script>
+</body>
+</html>

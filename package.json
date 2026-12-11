@@ -1,0 +1,23 @@
+{
+  "name": "neon-triviador",
+  "version": "1.0.0",
+  "description": "Онлайн-Тривиадор: захват территорий России в викторине. Node.js + Express + Socket.IO",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js",
+    "test": "node test/smoke.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "express": "^4.22.3",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  }
+}

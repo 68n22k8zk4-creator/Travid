@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Тривиадор">
+  <meta name="description" content="Онлайн-Тривиадор: захватывай территории России, отвечая на вопросы. Играй с друзьями с телефона или компьютера.">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;700;800;900&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <title>Выбор персонажа — Неон Тривиадор</title>
+</head>
+<body>
+  <main class="page wide">
+    <header class="topbar">
+      <a class="brand" href="/"><span class="dot"></span>ТРИВИАДОР</a>
+      <span class="chip" id="roomChip">Комната ----</span>
+    </header>
+
+    <div class="split">
+      <section class="glass glow stack enter" id="previewCard">
+        <h2 class="center">Выбери персонажа</h2>
+        <div class="pedestal">
+          <div class="disc"></div>
+          <div class="hero orb-wrap" id="hero"></div>
+        </div>
+        <div class="center" style="margin-top:-18px">
+          <div style="font-family:var(--font-head);font-weight:800;font-size:22px" id="heroName">—</div>
+          <div class="muted" id="heroHint">Нажми на любого свободного</div>
+        </div>
+        <div class="field">
+          <label for="nick">Никнейм</label>
+          <div class="row">
+            <input class="input" id="nick" maxlength="16" autocomplete="nickname" enterkeyhint="done">
+            <button class="btn ghost small" id="btnNick" style="flex:none">OK</button>
+          </div>
+        </div>
+        <button class="btn block teal" id="btnReady" disabled>Готово →</button>
+      </section>
+
+      <section class="glass stack enter enter-2">
+        <div class="row" style="justify-content:space-between">
+          <h3>Персонажи</h3>
+          <span class="muted" id="freeCount"></span>
+        </div>
+        <div class="char-grid" id="grid"></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/sfx.js"></script>
+  <script src="/socket-client.js"></script>
+  <script src="/admin.js"></script>
+  <script>
+    (function () {
+      const { $, esc, orb, AVATARS, toast } = App;
+      let chosen = null;
+      let pending = false;
+      let lastState = null;
+
+      function renderHero(id) {
+        const a = AVATARS[id];
+        $('#hero').innerHTML = orb(id || 'none', 'xl');
+        $('#heroName').textContent = a ? a.n : '???';
+      }
+
+      function render(st) {
+        lastState = st;
+        $('#roomChip').textContent = 'Комната ' + st.id;
+        const takenBy = {};
+        st.players.forEach((p) => {
+          if (p.avatar && p.id !== st.me.id) takenBy[p.avatar] = p.nick;
+        });
+        if (!pending) chosen = st.me.avatar;
+        const nickInput = $('#nick');
+        if (document.activeElement !== nickInput) nickInput.value = st.me.nick;
+
+        $('#grid').innerHTML = st.avatars
+          .map((id) => {
+            const a = AVATARS[id];
+            const t = takenBy[id];
+            const cls = ['char', t ? 'taken' : '', chosen === id ? 'selected' : ''].join(' ');
+            return `<button class="${cls}" data-id="${id}" ${t ? 'aria-disabled="true"' : ''} type="button">
+              ${t ? `<span class="owner">${esc(t)}</span>` : ''}
+              ${orb(id, '')}
+              <span class="name">${a.n}</span>
+            </button>`;
+          })
+          .join('');
+        const free = st.avatars.filter((id) => !takenBy[id]).length;
+        $('#freeCount').textContent = `свободно ${free} из ${st.avatars.length}`;
+        renderHero(chosen);
+        $('#btnReady').disabled = !chosen;
+        $('#heroHint').textContent = chosen ? 'Отличный выбор!' : 'Нажми на любого свободного';
+        $('#btnReady').textContent = st.phase === 'lobby' ? 'Готово → в лобби' : 'Готово → в игру';
+      }
+
+      $('#grid').addEventListener('click', async (e) => {
+        const b = e.target.closest('.char');
+        if (!b) return;
+        if (b.classList.contains('taken')) {
+          toast('Этот персонаж уже занят', 'err');
+          Sfx.play('wrong');
+          return;
+        }
+        const id = b.dataset.id;
+        chosen = id;
+        pending = true;
+        App.$$('.char').forEach((c) => c.classList.toggle('selected', c === b));
+        renderHero(id);
+        Sfx.play('select');
+        Sfx.vibrate(15);
+        const res = await App.emit('player:avatar', { avatar: id });
+        pending = false;
+        if (!res.ok) {
+          toast(res.error || 'Не получилось', 'err');
+          chosen = lastState && lastState.me.avatar;
+          if (lastState) render(lastState);
+        }
+        $('#btnReady').disabled = !chosen;
+      });
+
+      async function saveNick() {
+        const v = $('#nick').value.trim();
+        if (!v) return;
+        const res = await App.emit('player:nick', { nick: v });
+        if (res.ok) {
+          App.session.nick = res.nick;
+          toast('Ник сохранён', 'ok', 1400);
+        }
+      }
+      $('#btnNick').addEventListener('click', saveNick);
+      $('#nick').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          $('#nick').blur();
+          saveNick();
+        }
+      });
+
+      $('#btnReady').addEventListener('click', async () => {
+        if (!chosen) return;
+        const v = $('#nick').value.trim();
+        if (lastState && v && v !== lastState.me.nick) await saveNick();
+        Sfx.play('whoosh');
+        App.go(`/lobby?room=${App.roomId}`);
+      });
+
+      App.tilt($('#previewCard'), 5);
+      App.init({ page: 'character-select', onState: render });
+    })();
+  </script>
+</body>
+</html>

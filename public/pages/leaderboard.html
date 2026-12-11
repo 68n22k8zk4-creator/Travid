@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Тривиадор">
+  <meta name="description" content="Онлайн-Тривиадор: захватывай территории России, отвечая на вопросы. Играй с друзьями с телефона или компьютера.">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;700;800;900&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <title>Итоги этапа — Неон Тривиадор</title>
+</head>
+<body>
+  <main class="page wide">
+    <header class="topbar">
+      <a class="brand" href="/"><span class="dot"></span>ТРИВИАДОР</a>
+      <span class="chip grad" id="roundChip">Итоги</span>
+    </header>
+
+    <section class="center stack enter" style="gap:6px">
+      <h1 id="title">Земли поделены!</h1>
+      <p class="muted" style="margin:0" id="sub"></p>
+    </section>
+
+    <div class="split">
+      <section class="enter enter-2"><div id="map"></div></section>
+      <section class="stack">
+        <div class="board" id="board"></div>
+        <div class="glass stack enter enter-3">
+          <div class="row" style="justify-content:space-between">
+            <span class="muted" id="nextText">Дальше через</span>
+            <b id="nextSec" style="font-family:var(--font-head)">10</b>
+          </div>
+          <div class="progress"><i id="bar"></i></div>
+          <button class="btn block gold hidden" id="btnNext">▶ Продолжить сейчас</button>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/sfx.js"></script>
+  <script src="/socket-client.js"></script>
+  <script src="/admin.js"></script>
+  <script src="/map.js"></script>
+  <script>
+    (function () {
+      const { $, $$, esc, orb } = App;
+      let st = null;
+      let built = false;
+      let total = null;
+      let mv = null;
+
+      function rowHtml(p, meId) {
+        const d = (p.prevRank || p.rank) - p.rank;
+        const delta = d > 0 ? `<span class="delta up">▲ ${d}</span>` : d < 0 ? `<span class="delta down">▼ ${-d}</span>` : '<span class="delta muted">—</span>';
+        const hp = [0, 1, 2].map((i) => `<i class="${i < p.castleHp ? 'on' : ''}"></i>`).join('');
+        return `<div class="lrow r${p.rank} ${p.id === meId ? 'me' : ''} pc${p.color}" data-id="${p.id}">
+          <span class="pos">${p.rank}</span>
+          <span class="orb-wrap"><span class="cring" style="display:inline-grid">${orb(p.avatar, 'sm' + (p.eliminated ? ' offline' : ''))}</span></span>
+          <span class="name">${esc(p.nick)}<span class="sub">${p.eliminated ? 'выбыл' : `<span class="hp-pips">${hp}</span> · земель: ${p.lands}`}</span></span>
+          <span><span class="pts">${p.score.toLocaleString('ru-RU')}</span>${delta}</span>
+        </div>`;
+      }
+
+      function build() {
+        const board = $('#board');
+        const list = st.game.order.map((id) => st.players.find((p) => p.id === id)).filter(Boolean).sort((a, b) => (a.prevRank || 9) - (b.prevRank || 9));
+        const after = list.slice().sort((a, b) => a.rank - b.rank);
+        board.innerHTML = list.map((p) => rowHtml(p, st.me.id)).join('');
+        $$('.lrow', board).forEach((r, i) => (r.style.animation = `enter .55s cubic-bezier(.2,.9,.25,1.15) ${0.1 + i * 0.08}s backwards`));
+        setTimeout(() => {
+          const first = new Map($$('.lrow', board).map((r) => [r.dataset.id, r.getBoundingClientRect().top]));
+          after.forEach((p) => board.appendChild(board.querySelector(`[data-id="${p.id}"]`)));
+          $$('.lrow', board).forEach((r) => {
+            const dy = first.get(r.dataset.id) - r.getBoundingClientRect().top;
+            if (!dy) return;
+            r.style.animation = 'none';
+            r.style.transition = 'none';
+            r.style.transform = `translateY(${dy}px)`;
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() => {
+                r.style.transition = 'transform .8s cubic-bezier(.2,.9,.25,1.1)';
+                r.style.transform = '';
+              })
+            );
+          });
+          const meP = st.players.find((p) => p.id === st.me.id);
+          Sfx.play(meP && meP.prevRank > meP.rank ? 'rankUp' : 'whoosh');
+        }, 900);
+      }
+
+      let render = function (state) {
+        st = state;
+        const g = state.game;
+        if (!g) return;
+        const lb = g.lb || {};
+        if (lb.reason === 'expansion') {
+          $('#title').textContent = 'Земли поделены!';
+          $('#roundChip').textContent = 'Захват завершён';
+          $('#nextText').textContent = 'Битвы начнутся через';
+        } else {
+          $('#title').textContent = `Раунд ${lb.round} из ${g.totalRounds} завершён`;
+          $('#roundChip').textContent = `Раунд ${lb.round}/${g.totalRounds}`;
+          $('#nextText').textContent = `Раунд ${lb.round + 1} начнётся через`;
+        }
+        const leader = g.order.map((id) => state.players.find((p) => p.id === id)).filter(Boolean).sort((a, b) => a.rank - b.rank)[0];
+        $('#sub').textContent = leader ? `Лидирует ${leader.nick} — ${leader.score.toLocaleString('ru-RU')} очков` : '';
+        $('#btnNext').classList.toggle('hidden', !state.me.isHost);
+        if (mv) mv.update(g, state.players, state.me.id);
+        if (!built) {
+          built = true;
+          build();
+        }
+        if (state.phaseEndsAt && total == null) total = Math.max(1000, state.phaseEndsAt - App.now());
+        tick();
+      }
+
+      function tick() {
+        if (!st || !st.phaseEndsAt) return;
+        const left = Math.max(0, st.phaseEndsAt - App.now());
+        $('#nextSec').textContent = Math.ceil(left / 1000) + ' с';
+        $('#bar').style.transform = `scaleX(${total ? left / total : 0})`;
+        if (left > 0) requestAnimationFrame(tick);
+      }
+
+      $('#btnNext').addEventListener('click', (e) => {
+        e.currentTarget.disabled = true;
+        App.emit('game:next', {});
+      });
+
+      let mapMade = false;
+      const origRender = render;
+      render = function (state) {
+        if (!mapMade && state.game) {
+          mapMade = true;
+          MapView.create($('#map'), { compact: true, tilt: 18, mapId: state.game.map }).then((v) => {
+            mv = v;
+            if (st && st.game) mv.update(st.game, st.players, st.me.id);
+          });
+        }
+        origRender(state);
+      };
+      App.init({ page: 'leaderboard', onState: render });
+    })();
+  </script>
+</body>
+</html>

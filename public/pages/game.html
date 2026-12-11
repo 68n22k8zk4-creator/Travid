@@ -1,0 +1,545 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#07070c">
+  <meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Тривиадор">
+  <meta name="description" content="Онлайн-Тривиадор: захватывай территории России, отвечая на вопросы. Играй с друзьями с телефона или компьютера.">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&family=Unbounded:wght@600;700;800;900&display=swap">
+  <link rel="stylesheet" href="/styles.css">
+  <title>Битва за карту — Неон Тривиадор</title>
+</head>
+<body>
+  <main class="page wide game">
+    <header class="topbar">
+      <div class="row wrap" style="gap:8px">
+        <span class="chip grad" id="phaseChip">Подготовка</span>
+        <span class="chip hidden" id="roundChip"></span>
+      </div>
+    </header>
+
+    <div class="game-grid">
+      <section class="stack" style="gap:12px;min-width:0">
+        <div id="map"></div>
+        <div class="terr-chips hidden" id="chips" aria-label="Доступные территории"></div>
+      </section>
+      <aside class="side-col">
+        <section class="glass status" id="status">
+          <div class="txt" id="statusTxt">Загружаем карту…</div>
+          <div class="timer sm hidden" id="stageTimer" style="--p:1">
+            <svg viewBox="0 0 80 80" aria-hidden="true">
+              <defs>
+                <linearGradient id="timerGrad" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" stop-color="#2dd4bf" />
+                  <stop offset="0.5" stop-color="#3b82f6" />
+                  <stop offset="1" stop-color="#8b5cf6" />
+                </linearGradient>
+              </defs>
+              <circle class="track" cx="40" cy="40" r="32" />
+              <circle class="bar" cx="40" cy="40" r="32" />
+            </svg>
+            <div class="num">15</div>
+          </div>
+        </section>
+        <section class="pbar" id="pbar"></section>
+      </aside>
+    </div>
+  </main>
+
+  <div class="qsheet glass glow hidden" id="sheet" role="dialog" aria-live="polite"></div>
+  <div class="banner glass glow hidden" id="banner"></div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/sfx.js"></script>
+  <script src="/socket-client.js"></script>
+  <script src="/admin.js"></script>
+  <script src="/map.js"></script>
+  <script>
+    (function () {
+      const { $, $$, esc, orb, toast } = App;
+      const LETTERS = ['A', 'B', 'C', 'D'];
+      const PICK_STAGES = ['castle', 'expand-pick', 'attack-pick'];
+      const Q_STAGES = ['expand-q', 'duel-q', 'tie-q'];
+      const R_STAGES = ['expand-reveal', 'duel-reveal', 'tie-reveal'];
+      let st = null;
+      let g = null;
+      let mv = null;
+      let names = {};
+      let lastSeqKey = null;
+      let sheetKey = null;
+      let numBuf = '';
+      let focused = false;
+      let lastTick = null;
+      let bannerTimer = null;
+      let pending = [];
+
+      const P = (id) => st && st.players.find((p) => p.id === id);
+      const pc = (p) => (p && p.color != null ? 'pc' + p.color : '');
+      const nick = (id) => (P(id) ? P(id).nick : '???');
+      const me = () => st && st.me && st.me.id;
+      const myPick = () => g && PICK_STAGES.includes(g.stage) && (g.turnPid === me() || (g.mySide === g.turnPid && g.captain === me()));
+      const isTeamSide = (id) => !!(g && g.sides && g.sides[id]);
+      const inTeam = () => !!(g && g.mySide && isTeamSide(g.mySide));
+      const ava = (p, size) => (p ? `<span class="orb-wrap ${pc(p)}"><span class="cring" style="display:inline-grid">${orb(p.avatar, size)}</span></span>` : '');
+
+      // ---------- Игроки ----------
+      function renderPlayers() {
+        const order = g.order.map(P).filter(Boolean);
+        const box = $('#pbar');
+        box.style.setProperty('--n', order.length);
+        box.innerHTML = order
+          .map((p) => {
+            const hp = [0, 1, 2].map((i) => `<i class="${i < p.castleHp ? 'on' : ''}"></i>`).join('');
+            const turn = g.turnPid === p.id && PICK_STAGES.includes(g.stage);
+            const teamRow = isTeamSide(p.id)
+              ? `<span class="team-members">${g.sides[p.id].map((id) => (P(id) ? orb(P(id).avatar, 'xs' + (P(id).connected ? '' : ' offline')) : '')).join('')}</span>`
+              : '';
+            const fighting = g.battle && [g.battle.attacker, g.battle.defender].includes(p.id) && /duel|tie|battle/.test(g.stage);
+            return `<div class="pcard ${pc(p)} ${turn || fighting ? 'turn' : ''} ${p.eliminated ? 'out' : ''}">
+              ${p.id === me() || p.id === g.mySide ? `<span class="me-tag">${isTeamSide(p.id) ? 'вы' : 'ты'}</span>` : ''}
+              ${orb(p.avatar, 'sm' + (p.connected ? '' : ' offline'))}
+              <div class="info"><span class="nick">${p.isBot ? '🤖 ' : ''}${esc(p.nick)}</span>
+              <span class="meta">${p.eliminated ? 'выбыл' : `<span class="hp-pips" title="башни замка">${hp}</span> 🗺 ${p.lands}`}</span>${teamRow}</div>
+              <span class="pts">${p.score.toLocaleString('ru-RU')}</span>
+            </div>`;
+          })
+          .join('');
+      }
+
+      // ---------- Статус ----------
+      function statusText() {
+        const t = g.turnPid;
+        const mine = myPick();
+        const b = g.battle;
+        const coop = isTeamSide(t) || g.mode !== 'versus';
+        const who = isTeamSide(t) ? (g.captain ? `${nick(t)} — выбирает ${nick(g.captain)}` : nick(t)) : nick(t);
+        switch (g.stage) {
+          case 'intro':
+            return [g.mode === 'coop' ? 'Команда против ИИ!' : g.mode === 'teams' ? 'Битва команд!' : `Битва: ${g.mapName}`, 'Сначала ставим замки'];
+          case 'castle':
+            return mine
+              ? [coop ? 'Ты капитан хода: поставь замок команды 🏰' : 'Твой ход: поставь замок 🏰', 'Выбери территорию на карте']
+              : [`${who} ставит замок…`, 'Замки не могут стоять рядом'];
+          case 'expand-q':
+            return ['Захват земель: кто ближе?', g.order.length === 2 ? 'Победитель берёт 2 земли, проигравший — 1' : 'Ближе всех — 2 земли, второй — 1'];
+          case 'expand-reveal':
+            return ['Кто был ближе всех?', 'Сейчас начнётся выбор земель'];
+          case 'expand-pick': {
+            const left = g.queue.filter((x) => x === t).length;
+            return mine
+              ? [`${coop ? 'Ты капитан: выбери' : 'Выбери'} свободную землю${left > 1 ? ` (ещё ${left})` : ''}`, 'Сначала — соседние с твоими']
+              : [`${who} выбирает землю…`, ''];
+          }
+          case 'attack-pick':
+            return mine
+              ? [coop ? 'Ты капитан! Куда атакуем? ⚔️' : 'Твой ход! Кого атакуем? ⚔️', 'Нажми на соседнюю вражескую территорию']
+              : [t === 'ai' ? 'ИИ «Оракул» выбирает цель…' : `${who} выбирает цель…`, `Раунд ${g.round} из ${g.totalRounds}`];
+          case 'duel-q':
+          case 'duel-reveal':
+          case 'tie-q':
+          case 'tie-reveal':
+            return [`⚔️ ${nick(b.attacker)} → ${nick(b.defender)}`, `Бой за «${names[b.target] || ''}»${b.castle ? ' — штурм замка!' : ''}`];
+          case 'battle-result':
+            return ['Итог боя', ''];
+          default:
+            return ['…', ''];
+        }
+      }
+
+      function renderStatus() {
+        const [a, b] = statusText();
+        $('#statusTxt').innerHTML = `${esc(a)}${b ? `<small>${esc(b)}</small>` : ''}`;
+        const mine = myPick();
+        $('#status').classList.toggle('mine', mine);
+        const tm = $('#stageTimer');
+        const show = PICK_STAGES.includes(g.stage) && g.stageEndsAt;
+        tm.classList.toggle('hidden', !show);
+        if (show) {
+          tm.dataset.ends = g.stageEndsAt;
+          tm.dataset.dur = g.stageDuration;
+        }
+        const phase = { intro: 'Подготовка', castle: 'Замки', 'expand-q': 'Захват земель', 'expand-reveal': 'Захват земель', 'expand-pick': 'Захват земель' }[g.stage] || 'Битвы';
+        $('#phaseChip').textContent = phase;
+        const rc = $('#roundChip');
+        rc.classList.toggle('hidden', phase !== 'Битвы');
+        rc.textContent = `Раунд ${g.round}/${g.totalRounds}`;
+      }
+
+      // ---------- Выбор территории ----------
+      function renderChips() {
+        const box = $('#chips');
+        const mine = myPick();
+        box.classList.toggle('hidden', !mine);
+        if (!mine) return;
+        box.innerHTML = g.selectable
+          .slice()
+          .sort((a, b) => (names[a] || '').localeCompare(names[b] || '', 'ru'))
+          .map((id) => {
+            const t = g.terr[id];
+            const o = t.owner && P(t.owner);
+            return `<button class="chip ${pc(o)}" data-pick="${id}"><span class="dot"></span>${esc(names[id] || id)}${t.owner ? ` · ${t.value}${t.castle ? ' 🏰' : ''}` : ''}</button>`;
+          })
+          .join('');
+      }
+
+      async function pick(id) {
+        Sfx.play('select');
+        Sfx.vibrate(15);
+        const r = await App.emit('game:pick', { id });
+        if (!r.ok && r.error) toast(r.error, 'err', 1600);
+      }
+
+      $('#chips').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-pick]');
+        if (b) pick(b.dataset.pick);
+      });
+
+      // ---------- Лист с вопросом ----------
+      function timerHtml(ends, dur) {
+        return `<div class="timer sm" data-ends="${ends}" data-dur="${dur}" data-q="1" style="--p:1">
+          <svg viewBox="0 0 80 80" aria-hidden="true"><circle class="track" cx="40" cy="40" r="32"/><circle class="bar" cx="40" cy="40" r="32"/></svg>
+          <div class="num"></div></div>`;
+      }
+
+      function sheetHead(q) {
+        const b = g.battle;
+        let title = '';
+        if (g.stage.startsWith('expand')) title = '<b>Захват земель</b>Кто ближе к правильному ответу';
+        else if (g.stage.startsWith('tie')) title = '<b>Ничья! Решающий вопрос</b>Кто ближе — тот и победил';
+        else title = `<b>${b.castle ? 'Штурм замка 🏰' : 'Дуэль ⚔️'}</b>Бой за «${esc(names[b.target] || '')}»`;
+        const duel = b && !g.stage.startsWith('expand')
+          ? `<div class="duelists"><span class="side">${ava(P(b.attacker), 'xs')}<span>${esc(nick(b.attacker))}</span></span><span class="vs">VS</span><span class="side">${ava(P(b.defender), 'xs')}<span>${esc(nick(b.defender))}</span></span></div>`
+          : '';
+        return `<div class="qhead"><div class="ttl">${title}</div>${q && Q_STAGES.includes(g.stage) ? timerHtml(q.endsAt, q.duration) : ''}</div>${duel}
+          <span class="chip" style="align-self:flex-start">${esc(q.category)}</span>
+          <div class="qtext">${esc(q.text)}</div>`;
+      }
+
+      function choiceBody(q, answerer) {
+        const rv = q.reveal;
+        const picked = g.myAnswer ? g.myAnswer.index : null;
+        const cls = ['answers', answerer ? '' : 'spectate', picked != null && !rv ? 'locked' : '', rv ? 'revealed' : ''].join(' ');
+        const tiles = q.options
+          .map((o, i) => {
+            let c = '';
+            let who = '';
+            if (rv) {
+              if (i === rv.correctIndex) c = 'correct';
+              else if (i === picked) c = 'wrong';
+              who = q.answerers
+                .filter((id) => rv.answers[id] && rv.answers[id].index === i)
+                .map((id) => orb(P(id) && P(id).avatar, 'xs'))
+                .join('');
+            } else if (i === picked) c = 'picked';
+            if (!rv && q.cheat && q.cheat.index === i) c += ' cheat';
+            const votes = !rv && q.tally && q.tally[i] ? `🗳 ${q.tally[i]}` : '';
+            return `<button class="answer ${c}" data-i="${i}" type="button" ${!answerer || rv || picked != null ? 'disabled' : ''}>
+              <span class="letter">${LETTERS[i]}</span><span class="txt">${esc(o)}</span><span class="votes">${votes}</span><span class="who">${who}</span></button>`;
+          })
+          .join('');
+        let note = !answerer && !rv ? '<p class="muted center" style="margin:0">👀 Ты наблюдаешь за дуэлью</p>' : '';
+        if (!rv && answerer && inTeam() && g.answerMode === 'vote') note = '<p class="muted center" style="margin:0">🗳 Голосуй — засчитается вариант большинства</p>';
+        if (!rv && answerer && inTeam() && g.answerMode === 'individual') note = '<p class="muted center" style="margin:0">🙋 Если хоть кто-то из команды ответит верно — ответ засчитан</p>';
+        if (rv && g.mode !== 'versus') note = sidesSummary(q, rv);
+        return `<div class="${cls}" id="choices">${tiles}</div>${note}`;
+      }
+
+      // Итог ответа каждой стороны дуэли (команды, ИИ, одиночные игроки)
+      function sidesSummary(q, rv) {
+        return Object.keys(q.sides)
+          .map((sid) => {
+            const t = rv.side[sid];
+            const name = esc(nick(sid));
+            const mine = sid === g.mySide;
+            if (!t) return `<div class="coop-line bad">${name}: нет ответа</div>`;
+            const cls = t.correct ? 'good' : 'bad';
+            if (t.mode === 'vote') {
+              return `<div class="coop-line ${cls}">🗳 ${name}: ${LETTERS[t.index]} (${t.votes[t.index]} гол.${t.random ? ', ничья — выбран случайно' : ''}) — ${t.correct ? 'верно ✓' : 'неверно ✗'}</div>`;
+            }
+            if (t.mode === 'individual') {
+              return `<div class="coop-line ${cls}">🙋 ${name}: верно ${t.right} из ${t.total} — ${t.correct ? 'засчитано ✓' : 'не засчитано ✗'}${t.bonus ? ` · +${t.bonus}` : ''}</div>`;
+            }
+            return `<div class="coop-line ${mine ? cls : t.correct ? 'bad' : 'good'}">${sid === 'ai' ? '👾 ' : ''}${name} ${t.correct ? 'ответил верно' : 'ошибся'}</div>`;
+          })
+          .join('');
+      }
+
+      function numericBody(q, answerer) {
+        const rv = q.reveal;
+        if (rv) {
+          const expand = g.stage === 'expand-reveal';
+          const k = rv.ranking.length;
+          const gets = (r) => (k === 1 ? 2 : k === 2 ? [2, 1][r] : r === 0 ? 2 : r === k - 1 ? 0 : 1);
+          const rows = rv.ranking
+            .map((id, r) => {
+              const a = rv.side[id];
+              const p = P(id);
+              let sub = '';
+              if (isTeamSide(id) && a) {
+                const label = a.mode === 'median' ? 'медиана ответов команды' : `лучший ответ: ${esc(nick(a.by))}`;
+                const all = (q.sides[id] || [])
+                  .map((m) => rv.answers[m] && `<span>${orb(P(m) && P(m).avatar, 'xs')}${rv.answers[m].value.toLocaleString('ru-RU')}</span>`)
+                  .filter(Boolean)
+                  .join('');
+                sub = `<div class="nsub"><span>${label}${a.bonus ? ` · +${a.bonus} за точность` : ''}</span>${all}</div>`;
+              }
+              const g1 = expand ? (gets(r) ? `+${gets(r)} ${gets(r) > 1 ? 'земли' : 'земля'}` : '—') : r === 0 && a ? '🏆 победа' : '';
+              return `<div class="nrow ${pc(p)}" style="animation-delay:${r * 0.12}s">${orb(p && p.avatar, 'xs')}
+                <span class="who">${esc(nick(id))}</span>
+                <span class="val">${a ? a.value.toLocaleString('ru-RU') : '—'}</span>
+                <span class="diff">${a ? (a.diff === 0 ? 'точно!' : '±' + a.diff.toLocaleString('ru-RU')) : 'нет ответа'}</span>
+                <span class="gets">${g1}</span></div>${sub}`;
+            })
+            .join('');
+          return `<div class="muted center" style="margin-bottom:-8px">Правильный ответ</div><div class="correct-big">${rv.correct.toLocaleString('ru-RU')}</div><div class="nrows">${rows}</div>`;
+        }
+        const waiting = q.answerers
+          .map((id) => `<span class="orb-wrap" title="${esc(nick(id))}">${orb(P(id) && P(id).avatar, 'xs' + (q.answered.includes(id) ? '' : ' offline'), q.answered.includes(id) ? '<span class="badge">✓</span>' : '')}</span>`)
+          .join('');
+        const cheat = q.cheat ? `<div class="cheat-line">🛠 Правильный ответ: ${q.cheat.value.toLocaleString('ru-RU')}</div>` : '';
+        if (!answerer) return `${cheat}<p class="muted center" style="margin:0">👀 Отвечают игроки</p><div class="row" style="justify-content:center;gap:10px">${waiting}</div>`;
+        if (g.myAnswer) {
+          return `<div class="numdisplay">${g.myAnswer.value.toLocaleString('ru-RU')}</div>
+            <p class="muted center" style="margin:0">Ответ принят — ждём остальных</p>
+            <div class="row" style="justify-content:center;gap:10px">${waiting}</div>`;
+        }
+        const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '⌫', '0', 'OK'];
+        return `${cheat}<div class="numdisplay ${numBuf ? '' : 'empty'}" id="numdisp">${numBuf ? Number(numBuf).toLocaleString('ru-RU') : 'Введи число'}</div>
+          <div class="keypad" id="keypad">${keys.map((k) => `<button class="key ${k === 'OK' ? 'ok' : ''}" data-k="${k}" type="button">${k}</button>`).join('')}</div>`;
+      }
+
+      function renderSheet(force) {
+        const sheet = $('#sheet');
+        const q = g.question;
+        const show = q && (Q_STAGES.includes(g.stage) || R_STAGES.includes(g.stage)) && st.phase === 'game';
+        if (!show) {
+          sheet.classList.add('hidden');
+          sheetKey = null;
+          return;
+        }
+        const answerer = q.answerers.includes(me());
+        // пока игрок вводит ответ, не перерисовываем кнопки под пальцем
+        const key = `${q.key}|${g.stage}|${!!g.myAnswer}|${g.myAnswer || !answerer ? q.answered.length : ''}|${q.cheat ? 'c' : ''}`;
+        if (key === sheetKey && !force) {
+          // голоса команды обновляем на месте, не пересобирая кнопки под пальцем
+          if (q.tally) $$('#choices .answer').forEach((b) => (b.querySelector('.votes').textContent = q.tally[+b.dataset.i] ? `🗳 ${q.tally[+b.dataset.i]}` : ''));
+          return;
+        }
+        const fresh = !sheetKey || !sheetKey.startsWith(q.key + '|');
+        if (fresh) numBuf = '';
+        sheetKey = key;
+        sheet.innerHTML = sheetHead(q) + (q.kind === 'choice' ? choiceBody(q, answerer) : numericBody(q, answerer));
+        sheet.classList.remove('hidden');
+        if (fresh) {
+          sheet.style.animation = 'none';
+          void sheet.offsetWidth;
+          sheet.style.animation = '';
+        }
+      }
+
+      $('#sheet').addEventListener('click', async (e) => {
+        const tile = e.target.closest('.answer');
+        if (tile && !tile.disabled && g && g.question) {
+          const i = +tile.dataset.i;
+          $$('#choices .answer').forEach((b) => {
+            b.disabled = true;
+            b.classList.toggle('picked', b === tile);
+          });
+          $('#choices').classList.add('locked');
+          Sfx.play('answer');
+          Sfx.vibrate(12);
+          const r = await App.emit('game:answer', { key: g.question.key, index: i });
+          if (!r.ok) {
+            if (r.error && r.error !== 'Рано') toast(r.error, 'err', 1500);
+            renderSheet(true);
+          }
+          return;
+        }
+        const k = e.target.closest('[data-k]');
+        if (k) numKey(k.dataset.k);
+      });
+
+      function numKey(k) {
+        if (!g || !g.question || g.question.kind !== 'numeric' || g.myAnswer || !g.question.answerers.includes(me())) return;
+        if (k === '⌫' || k === 'Backspace') numBuf = numBuf.slice(0, -1);
+        else if (k === 'OK' || k === 'Enter') return submitNum();
+        else if (/^\d$/.test(k) && numBuf.length < 9) numBuf = (numBuf === '0' ? '' : numBuf) + k;
+        else return;
+        Sfx.play('click');
+        const d = $('#numdisp');
+        if (d) {
+          d.textContent = numBuf ? Number(numBuf).toLocaleString('ru-RU') : 'Введи число';
+          d.classList.toggle('empty', !numBuf);
+        }
+      }
+
+      async function submitNum() {
+        if (!numBuf) {
+          toast('Сначала введи число', 'err', 1200);
+          return;
+        }
+        Sfx.play('answer');
+        const r = await App.emit('game:answer', { key: g.question.key, value: Number(numBuf) });
+        if (!r.ok && r.error) toast(r.error, 'err', 1500);
+      }
+
+      document.addEventListener('keydown', (e) => {
+        if (!g || !g.question) return;
+        if (g.question.kind === 'numeric') numKey(e.key);
+        else {
+          const i = { 1: 0, 2: 1, 3: 2, 4: 3, a: 0, b: 1, c: 2, d: 3 }[e.key.toLowerCase()];
+          const t = i != null && $(`#choices .answer[data-i="${i}"]`);
+          if (t && !t.disabled) t.click();
+        }
+      });
+
+      // ---------- Баннеры ----------
+      function banner(ico, title, sub, ms, extra) {
+        const b = $('#banner');
+        b.innerHTML = `<div class="big-ico">${ico}</div><div class="t">${esc(title)}</div>${sub ? `<div class="s">${esc(sub)}</div>` : ''}${extra || ''}`;
+        b.classList.remove('hidden');
+        b.style.animation = 'none';
+        void b.offsetWidth;
+        b.style.animation = '';
+        clearTimeout(bannerTimer);
+        bannerTimer = setTimeout(() => b.classList.add('hidden'), ms || 2800);
+      }
+
+      function onStageEnter(prevStage) {
+        const mine = myPick();
+        if (g.stage === 'intro') {
+          const order = g.order.map((id, i) => `${i ? '<span class="muted">→</span>' : ''}${ava(P(id), 'sm')}`).join('');
+          if (g.mode === 'teams') banner('👥', 'Битва команд!', `Карта: ${g.mapName}`, 3200, `<div class="order-row">${order}</div>`);
+          else if (g.mode === 'coop') banner('🤝', 'Команда против ИИ!', `Карта: ${g.mapName} · ИИ: ${{ easy: 'лёгкий', normal: 'средний', hard: 'сложный' }[g.difficulty]}`, 3200, `<div class="order-row">${order}</div>`);
+          else banner('🗺️', `Битва: ${g.mapName}!`, 'Порядок ходов', 3200, `<div class="order-row">${order}</div>`);
+          Sfx.play('start');
+        }
+        if (PICK_STAGES.includes(g.stage) && mine) {
+          Sfx.play('myturn');
+          Sfx.vibrate([30, 60, 30]);
+          if (g.stage === 'attack-pick' && prevStage !== 'attack-pick') banner('⚔️', 'Твоя атака!', 'Выбери вражескую территорию рядом с твоими', 1800);
+        }
+        if (Q_STAGES.includes(g.stage)) Sfx.play('whoosh');
+        if (R_STAGES.includes(g.stage) && g.question && g.question.reveal) {
+          const rv = g.question.reveal;
+          const mineA = rv.answers[me()];
+          if (g.question.kind === 'choice' && g.question.answerers.includes(me())) Sfx.play(mineA && mineA.correct ? 'correct' : 'wrong');
+          else if (g.question.kind === 'numeric' && g.question.answerers.includes(me())) Sfx.play(rv.ranking[0] === me() || rv.ranking[0] === g.mySide ? 'correct' : 'tick');
+        }
+        if (g.stage === 'battle-result' && g.result) {
+          const r = g.result;
+          const tn = names[r.target] || '';
+          if (r.type === 'captured') {
+            banner('🚩', `${nick(r.attacker)} захватывает «${tn}»!`, `${nick(r.defender)} теряет территорию`);
+            Sfx.play('capture');
+          } else if (r.type === 'defended') {
+            banner('🛡️', `${nick(r.defender)} отбивает атаку!`, `«${tn}» укреплена: +${r.bonus} очков`);
+            Sfx.play('shield');
+          } else if (r.type === 'tower') {
+            banner('💥', 'Башня замка разрушена!', `Осталось башен: ${r.hp}. Штурм продолжается!`);
+            Sfx.play('boom');
+            Sfx.vibrate(150);
+          } else if (r.type === 'eliminated') {
+            banner('👑', `${nick(r.attacker)} берёт замок!`, `${nick(r.defender)} выбывает — все его земли переходят победителю`, 3200);
+            Sfx.play('win');
+          } else if (r.type === 'nobody') {
+            banner('🤷', 'Оба ошиблись', 'Атака не удалась, всё остаётся как было');
+            Sfx.play('wrong');
+          } else if (r.type === 'skip') {
+            banner('😶', `${nick(r.attacker)} некого атаковать`, 'Ход переходит дальше', 1800);
+          }
+        }
+        // на телефоне приближаем карту к доступным территориям
+        if (mv && window.innerWidth < 700) {
+          if (PICK_STAGES.includes(g.stage) && mine && g.selectable.length) {
+            mv.focus(g.selectable);
+            focused = true;
+          } else if (focused) {
+            mv.zoomTo(1);
+            focused = false;
+          }
+        }
+      }
+
+      // ---------- Таймеры ----------
+      function tick() {
+        if (g && g.paused) return requestAnimationFrame(tick); // на паузе таймеры замирают
+        const now = App.now();
+        $$('.timer[data-ends]').forEach((tm) => {
+          if (tm.classList.contains('hidden')) return;
+          const ends = +tm.dataset.ends;
+          const dur = +tm.dataset.dur || 1;
+          const left = Math.max(0, Math.min(dur, ends - now));
+          tm.style.setProperty('--p', (left / dur).toFixed(4));
+          const sec = Math.ceil(left / 1000);
+          const n = tm.querySelector('.num');
+          if (n) n.textContent = sec;
+          tm.classList.toggle('danger', sec <= 5 && left > 0);
+          if (tm.dataset.q && g && Q_STAGES.includes(g.stage) && g.question && g.question.answerers.includes(me()) && !g.myAnswer) {
+            const k = g.question.key + ':' + sec;
+            if (sec <= 5 && sec > 0 && lastTick !== k) {
+              lastTick = k;
+              Sfx.play(sec <= 3 ? 'urgent' : 'tick');
+            }
+          }
+        });
+        requestAnimationFrame(tick);
+      }
+
+      // ---------- Отрисовка состояния ----------
+      function render(state) {
+        st = state;
+        g = state.game;
+        if (!g) return;
+        if (!mv) {
+          pending.push(state);
+          ensureMap(g.map);
+          return;
+        }
+        const seqKey = `${g.stage}|${g.turnPid}|${g.question ? g.question.key : ''}|${g.battle ? g.battle.target : ''}|${g.result ? g.result.type : ''}|${g.round}`;
+        const prevStage = lastSeqKey && lastSeqKey.split('|')[0];
+        mv.update(g, st.players, me());
+        renderPlayers();
+        renderStatus();
+        renderChips();
+        renderSheet();
+        if (seqKey !== lastSeqKey) {
+          lastSeqKey = seqKey;
+          onStageEnter(prevStage);
+        }
+      }
+
+      let creating = false;
+      function ensureMap(mapId) {
+        if (creating) return;
+        creating = true;
+        MapView.create($('#map'), {
+          mapId,
+          interactive: true,
+          onPick: (id) => pick(id),
+        }).then((view) => {
+          mv = view;
+          names = view.names;
+          const last = pending.pop();
+          pending = [];
+          if (last) render(last);
+        });
+      }
+
+      requestAnimationFrame(tick);
+      App.init({ page: 'game', mood: 'game', onState: render });
+    })();
+  </script>
+</body>
+</html>
